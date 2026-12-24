@@ -1,0 +1,1525 @@
+name: Lily Autoplay
+'on':
+  workflow_dispatch:
+  push:
+    branches: ['lily-autoplay']
+    paths: ['.github/workflows/lily-autoplay.yml']
+permissions:
+  contents: read
+jobs:
+  ios:
+    if: github.repository == 'xmcgtx/Lily-iosmod'
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - name: Check out the exact original Lily source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: '9eda5d9d75fda2a9a1d7b9ab740f230d6b52f4aa'
+          persist-credentials: false
+      - name: Apply Music UI, search and fresh radio
+        shell: bash
+        run: |
+          set -euo pipefail
+          git apply --whitespace=error - <<'LILY_END'
+          diff --git a/App/Sources/Components/Cards/TopResultCard.swift b/App/Sources/Components/Cards/TopResultCard.swift
+          index 63022ec..f41b49a 100644
+          --- a/App/Sources/Components/Cards/TopResultCard.swift
+          +++ b/App/Sources/Components/Cards/TopResultCard.swift
+          @@ -1,4 +1,5 @@
+           import SwiftUI
+           import YTMCore
+          +import YTMPlayback
+
+           struct TopResultCard: View {
+          @@ -67,2 +68,58 @@ struct TopResultCard: View {
+               }
+           }
+          +
+          +struct ArtistSearchHit: View {
+          +    let card: Card
+          +    let songs: [Track]
+          +    @Environment(AppModel.self) private var app
+          +    @Environment(\.theme) private var theme
+          +
+          +    var body: some View {
+          +        VStack(spacing: 0) {
+          +            VStack(spacing: 12) {
+          +                Button { app.activate(card) } label: {
+          +                    HStack(spacing: 16) {
+          +                        ArtworkView(url: card.thumbnail, size: 48, round: true, radius: 0, pixelEdge: ImagePipeline.smallEdge)
+          +                        VStack(alignment: .leading, spacing: 3) {
+          +                            Text(card.title).scaledFont(15, weight: .semibold).foregroundStyle(theme.text)
+          +                            Text(card.subtitle.isEmpty ? "Исполнитель" : card.subtitle)
+          +                                .scaledFont(14).foregroundStyle(theme.textSecondary)
+          +                        }
+          +                        .lineLimit(1)
+          +                        .frame(maxWidth: .infinity, alignment: .leading)
+          +                        Image(systemName: "chevron.right").foregroundStyle(theme.text)
+          +                    }
+          +                    .contentShape(Rectangle())
+          +                }
+          +                .buttonStyle(.plain)
+          +                .contextMenu { CardMenu(card: card) }
+          +                HStack(spacing: 8) {
+          +                    Button {
+          +                        if songs.count > 1 { _ = app.player.play(songs, shuffle: true) }
+          +                        else { app.play(card) }
+          +                    } label: {
+          +                        Label(songs.count > 1 ? "Перемешать" : "Слушать",
+          +                              systemImage: songs.count > 1 ? "shuffle" : "play.fill")
+          +                            .frame(maxWidth: .infinity, minHeight: 38)
+          +                            .foregroundStyle(theme.textInverse).background(theme.text, in: Capsule())
+          +                    }
+          +                    Button { app.startRadio(from: card) } label: {
+          +                        Label("Микс", systemImage: "dot.radiowaves.left.and.right")
+          +                            .frame(maxWidth: .infinity, minHeight: 38).foregroundStyle(theme.text)
+          +                            .overlay { Capsule().stroke(theme.ink.opacity(0.25), lineWidth: 1) }
+          +                    }
+          +                }
+          +                .font(.system(size: 14, weight: .semibold))
+          +                .lineLimit(1).minimumScaleFactor(0.75).buttonStyle(.plain)
+          +            }
+          +            .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 12)
+          +            .background(theme.ink.opacity(0.035))
+          +            ForEach(0..<min(3, songs.count), id: \.self) { i in
+          +                MusicSongRow(track: songs[i], small: true) { _ = app.player.play(songs, startAt: i) }
+          +                    .padding(.leading, 16).padding(.trailing, 4)
+          +            }
+          +        }
+          +        .background(theme.isLight ? theme.elevated : Color(white: 0.13), in: RoundedRectangle(cornerRadius: 5))
+          +        .padding(.horizontal, Metrics.pagePadding).padding(.top, 12)
+          +    }
+          +}
+          diff --git a/App/Sources/NowPlaying/Controls/PlayerOptions.swift b/App/Sources/NowPlaying/Controls/PlayerOptions.swift
+          index 68bfd72..ecd2e05 100644
+          --- a/App/Sources/NowPlaying/Controls/PlayerOptions.swift
+          +++ b/App/Sources/NowPlaying/Controls/PlayerOptions.swift
+          @@ -35,18 +35,32 @@ struct PlayerOptions: View {
+
+               var body: some View {
+          -        VStack(spacing: 4) {
+          -            VolumeControl()
+          -            HStack(spacing: 4) {
+          +        ScrollView(.horizontal, showsIndicators: false) {
+          +            HStack(spacing: 8) {
+          +                HStack(spacing: 0) { RatingButtons(track: track) }
+          +                    .padding(.horizontal, 4).background(.primary.opacity(0.1), in: Capsule())
+          +                actionChip(track.isEpisode ? "Главы" : "Текст", icon: "text.quote") { open(.lyrics) }
+          +                actionChip("Сохранить", icon: "plus.rectangle.on.rectangle") { app.addToPlaylist(track) }
+          +                actionChip("Поделиться", icon: "arrowshape.turn.up.right") { app.share(track.link, title: track.title) }
+          +                ForEach(PlayerAction.allCases.filter {
+          +                    app.playerButtons.contains($0) && ![PlayerAction.lyrics, .upNext, .cast, .share, .saveToPlaylist].contains($0)
+          +                }, id: \.self) { button($0) }
+                           QualityBadgeButton(showsStats: $showsStats)
+          -                Spacer()
+          -                ForEach(PlayerAction.allCases.filter(app.playerButtons.contains), id: \.self) { button($0) }
+          +                VolumeControl().frame(width: 180)
+                       }
+          -            // Even with no buttons, so the controls above stay put
+                       .frame(minHeight: 44)
+          -            // On the row, so a song loading with no stream doesn't close it
+          -            .sheet(isPresented: $showsStats) {
+          -                StatsForNerdsSheet().preferredColorScheme(app.theme.colorScheme).cappedTypeSize()
+          -            }
+                   }
+          +        .fixedSize(horizontal: false, vertical: true)
+          +        .sheet(isPresented: $showsStats) {
+          +            StatsForNerdsSheet().preferredColorScheme(app.theme.colorScheme).cappedTypeSize()
+          +        }
+          +    }
+          +
+          +    private func actionChip(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+          +        Button(action: action) {
+          +            Label(title, systemImage: icon).font(.system(size: 14, weight: .medium))
+          +                .padding(.horizontal, 14).frame(height: 40)
+          +                .background(.primary.opacity(0.1), in: Capsule())
+          +        }
+          +        .buttonStyle(.plain)
+               }
+
+          diff --git a/App/Sources/NowPlaying/MiniPlayer.swift b/App/Sources/NowPlaying/MiniPlayer.swift
+          index 6c2dbbd..e7bc6f5 100644
+          --- a/App/Sources/NowPlaying/MiniPlayer.swift
+          +++ b/App/Sources/NowPlaying/MiniPlayer.swift
+          @@ -3,22 +3,8 @@ import YTMCore
+           import YTMPlayback
+
+          -/// As tall as the tab bar below it, so it's easy to reach, shrunk between the minimised bar's buttons while a page
+          -/// scrolls down
+           struct MiniPlayer: View {
+          -    private static let height: CGFloat = 64
+          -    private static let art: CGFloat = 44
+          -    private static let bottomGap: CGFloat = 8
+          -    /// The height it takes from the page, gap below included
+          -    static let room = height + bottomGap
+          -    private static let compactArt: CGFloat = 32
+          -    /// Clear of the shrunk bar's buttons either side
+          -    private static let compactInset = TabBar.compactSize + TabBar.spacing
+          -    /// From its centre above the bar to the bar's centre
+          -    private static let compactDrop = height / 2 + bottomGap + TabBar.height / 2
+          -
+          -    /// Names it as the source Now Playing's zoom grows out of.
+          +    static let room: CGFloat = 64
+               let tab: AppTab
+               let transition: Namespace.ID
+          -    /// Along an iPad's whole bottom edge below the pages, its buttons at the trailing end under a thumb, and never shrunk
+               var docked = false
+
+          @@ -30,82 +16,38 @@ struct MiniPlayer: View {
+
+               var body: some View {
+          -        if Self.shown(on: tab, in: app) {
+          -            let hasTabs = !docked && TabBar.shown(on: tab, in: app)
+          -            let compact = hasTabs && app.navigation(for: tab).compact
+          -            GeometryReader { space in
+          -                let firstTabCentre = hasTabs && !compact ? TabBar.firstTabCentre(in: space.size.width) : nil
+          -                bar(compact: compact, firstTabCentre: firstTabCentre)
+          -                    .frame(maxHeight: .infinity)
+          -                    // Measure the full bar even while the player springs back out
+          -                    .padding(.horizontal, compact ? Self.compactInset : 0)
+          -            }
+          -            .frame(height: Self.height)
+          -            .padding(.horizontal, docked ? 0 : TabBar.margin)
+          -            .padding(.bottom, docked ? 0 : Self.bottomGap)
+          -            .offset(y: compact ? Self.compactDrop : 0)
+          -        }
+          -    }
+          -
+          -    @ViewBuilder
+          -    private func bar(compact: Bool, firstTabCentre: CGFloat?) -> some View {
+          -        if let track = app.player.current {
+          -            let height = compact ? TabBar.compactSize : Self.height
+          -            let artSize = compact ? Self.compactArt : Self.art
+          -            let artInset = (firstTabCentre ?? height / 2) - artSize / 2
+          -            let progressInset = compact ? TabBar.compactSize / 2 : TabBar.height / 2
+          -            let content = HStack(spacing: 12) {
+          -                ArtworkView(
+          -                    url: track.thumbnail,
+          -                    size: artSize,
+          -                    radius: compact ? 6 : 8,
+          -                    pixelEdge: ImagePipeline.smallEdge
+          -                )
+          -                CompactTransport(playSize: compact ? 34 : 42, skipping: !compact) {
+          -                    MiniTitle(track: track, drag: $drag)
+          +        if Self.shown(on: tab, in: app), let track = app.player.current {
+          +            HStack(spacing: 6) {
+          +                Button { app.sheet = .nowPlaying } label: {
+          +                    HStack(spacing: 16) {
+          +                        ArtworkView(url: track.thumbnail, size: 48, radius: 2, pixelEdge: ImagePipeline.smallEdge)
+          +                        MiniTitle(track: track, drag: $drag)
+          +                    }
+          +                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+          +                    .contentShape(Rectangle())
+                           }
+          -            }
+          -            .padding(.leading, docked ? Metrics.pagePadding : artInset)
+          -            .padding(.trailing, docked ? Metrics.pagePadding : 8)
+          -            // Two lines of the largest text overflow the compact height
+          -            .dynamicTypeSize(...(compact ? DynamicTypeSize.xLarge : .xxxLarge))
+          -            .frame(height: height)
+          -            // Inside the capsule, clear of its rounded ends, or along the docked bar's top edge
+          -            .overlay(alignment: docked ? .top : .bottom) {
+          -                MiniProgress()
+          -                    .padding(.leading, docked ? 0 : firstTabCentre ?? progressInset)
+          -                    .padding(.trailing, docked ? 0 : progressInset)
+          -                    .padding(.bottom, docked ? 0 : compact ? 3 : 4)
+          -            }
+          -            chrome(content, docked: docked)
+          -                // Shaped as the capsule, so Now Playing shrinks into its rounded ends rather than a rectangle they replace
+          -                // on the last frame.
+          -                .matchedTransitionSource(id: tab, in: transition) { $0.clipShape(.rect(cornerRadius: docked ? 0 : height / 2)) }
+          -                .onTapGesture { app.sheet = .nowPlaying }
+          +                .buttonStyle(.plain)
+                           .gesture(SidewaysPan(moved: { drag = $0 }, ended: ended))
+          -                // Long press likes or queues the song without opening Now Playing
+                           .contextMenu { TrackMenu(track: track) }
+          -                .haptic(.skip, trigger: skips)
+          -                .accessibilityElement(children: .contain)
+          -                .accessibilityAction(named: "Open Now Playing") { app.sheet = .nowPlaying }
+          -                .accessibilityActions {
+          -                    if compact { Button("Next") { app.player.next() } }
+          +                .accessibilityAction(named: "Next") { app.player.next() }
+          +                CastButton()
+          +                Button { app.player.togglePlayPause() } label: {
+          +                    ZStack {
+          +                        if app.player.isBuffering { Spinner(size: 22) }
+          +                        else {
+          +                            Image(systemName: app.player.isPlaying ? "pause.fill" : "play.fill")
+          +                                .font(.system(size: 21)).foregroundStyle(theme.text)
+          +                        }
+          +                    }
+          +                    .frame(width: 44, height: 48).contentShape(Rectangle())
+                           }
+          -        }
+          -    }
+          -
+          -    /// Concrete shapes rather than AnyShape so the floating glass capsule clips and morphs smoothly
+          -    @ViewBuilder
+          -    private func chrome<Content: View>(_ content: Content, docked: Bool) -> some View {
+          -        if docked {
+          -            content
+          -                .background { theme.panel.ignoresSafeArea(edges: .bottom) }
+          -                .contentShape(Rectangle())
+          -                .contentShape(.contextMenuPreview, Rectangle())
+          -        } else {
+          -            content
+          -                .clipShape(Capsule())
+          -                .contentShape(Capsule())
+          -                .glassEffect(.regular.interactive(), in: Capsule())
+          -                .contentShape(.contextMenuPreview, Capsule())
+          +                .buttonStyle(.plain)
+          +                .accessibilityLabel(app.player.isPlaying ? Text("Pause") : Text("Play"))
+          +            }
+          +            .padding(.leading, Metrics.pagePadding).padding(.trailing, 6)
+          +            .frame(height: Self.room)
+          +            .background(theme.isLight ? theme.elevated : Color(white: 0.13))
+          +            .overlay(alignment: .bottom) { MiniProgress() }
+          +            .matchedTransitionSource(id: tab, in: transition)
+          +            .haptic(.skip, trigger: skips)
+                   }
+               }
+          diff --git a/App/Sources/NowPlaying/NowPlayingScreen.swift b/App/Sources/NowPlaying/NowPlayingScreen.swift
+          index 87dbc6c..ed73145 100644
+          --- a/App/Sources/NowPlaying/NowPlayingScreen.swift
+          +++ b/App/Sources/NowPlaying/NowPlayingScreen.swift
+          @@ -292,9 +292,20 @@ private struct NowPlayingControls: View {
+               var body: some View {
+                   VStack(spacing: 0) {
+          -            TrackTitle(track: track, compact: false)
+          -            Scrubber()
+          -                .padding(.top, 12)
+          +            HStack(spacing: 0) {
+          +                TrackTitle(track: track, compact: false)
+          +                Button { open(.related) } label: {
+          +                    Image(systemName: "chevron.right").frame(width: 40, height: 44)
+          +                }.buttonStyle(.plain).accessibilityLabel("Похожие треки")
+          +            }
+          +            PlayerOptions(track: track, open: open).padding(.top, 10)
+          +            Scrubber().padding(.top, 6)
+                       TransportControls()
+          -            PlayerOptions(track: track, open: open)
+          +            Button { open(.upNext) } label: {
+          +                VStack(spacing: 6) {
+          +                    Capsule().fill(.secondary).frame(width: 34, height: 4)
+          +                    Text("Далее").font(.subheadline.bold())
+          +                }
+          +                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+          +            }.buttonStyle(.plain)
+                   }
+                   .padding(.horizontal, NowPlayingScreen.padding)
+          diff --git a/App/Sources/NowPlaying/NowPlayingTopBar.swift b/App/Sources/NowPlaying/NowPlayingTopBar.swift
+          index f8dac63..ab7184e 100644
+          --- a/App/Sources/NowPlaying/NowPlayingTopBar.swift
+          +++ b/App/Sources/NowPlaying/NowPlayingTopBar.swift
+          @@ -16,7 +16,11 @@ struct NowPlayingTopBar: View {
+                   let colour = overClip ? .white : theme.text
+                   HStack {
+          -            IconButton(icon: .close, size: 40, iconSize: 22, colour: colour) { dismiss() }
+          +            Button { dismiss() } label: {
+          +                Image(systemName: "chevron.down").font(.system(size: 20, weight: .medium))
+          +                    .foregroundStyle(colour).frame(width: 44, height: 44)
+          +            }.buttonStyle(.plain)
+                           .accessibilityLabel("Close")
+                       Spacer()
+          +            CastButton()
+                       Menu {
+                           ForEach(PlayerAction.allCases.filter { !app.playerButtons.contains($0) }, id: \.self) { item($0) }
+          diff --git a/App/Sources/NowPlaying/TrackTitle.swift b/App/Sources/NowPlaying/TrackTitle.swift
+          index c1b19ce..9424e6a 100644
+          --- a/App/Sources/NowPlaying/TrackTitle.swift
+          +++ b/App/Sources/NowPlaying/TrackTitle.swift
+          @@ -29,37 +29,12 @@ struct TrackTitle: View {
+                           }
+                           .disabled(track.firstArtistId == nil)
+          -                if !compact {
+          -                    UpNextLine()
+          -                }
+                       }
+                       .buttonStyle(PressScale(scale: 0.98))
+                       .frame(maxWidth: .infinity, alignment: .leading)
+          -            if !compact {
+          -                RatingButtons(track: track)
+          -            }
+                   }
+               }
+           }
+
+          -/// The song after this one, wrapping to the first with repeat-all.
+          -private struct UpNextLine: View {
+          -    @Environment(AppModel.self) private var app
+          -    @Environment(\.theme) private var theme
+          -
+          -    var body: some View {
+          -        let queue = app.player.queue
+          -        let mode = app.repeatMode
+          -        // With repeat-one, or one song on repeat-all, the next song is this one again.
+          -        let next = mode == .one || queue.count < 2 ? nil : queue.peekNext(repeat: mode)
+          -        // Always laid out, so the artwork above keeps its size as the line comes and goes.
+          -        (next.map { Text("Next: \($0.title)  \u{2022}  \($0.artistNames)") } ?? Text(verbatim: " "))
+          -            .scaledFont(13)
+          -            .foregroundStyle(theme.textSecondary)
+          -            .lineLimit(1)
+          -            .accessibilityHidden(next == nil)
+          -    }
+          -}
+          -
+          -private struct RatingButtons: View {
+          +struct RatingButtons: View {
+               let track: Track
+
+          diff --git a/App/Sources/Pages/Greeting.swift b/App/Sources/Pages/Greeting.swift
+          index c2debf0..b8c9fa3 100644
+          --- a/App/Sources/Pages/Greeting.swift
+          +++ b/App/Sources/Pages/Greeting.swift
+          @@ -2,39 +2,29 @@ import SwiftUI
+
+           struct Greeting: View {
+          -    private static let dateFormat = Date.FormatStyle.dateTime.weekday(.wide).day().month(.wide)
+          -
+          +    @Environment(AppModel.self) private var app
+               @Environment(\.theme) private var theme
+          -    @Environment(\.horizontalSizeClass) private var sizeClass
+          -    /// Redraws on each return, so a night away doesn't leave yesterday's
+          -    @Environment(\.scenePhase) private var scenePhase
+
+               var body: some View {
+          -        let now = Date.now
+          -        VStack(alignment: .leading, spacing: 2) {
+          -            Text(now, format: Self.dateFormat)
+          -                .headerLabel(theme.textSecondary)
+          -            // Across just the words, as the Text is only as wide as them
+          -            Text(plain: Self.greeting(hour: Calendar.current.component(.hour, from: now)))
+          -                .pageTitle(32)
+          -                .foregroundStyle(theme.greetingGradient)
+          +        HStack(spacing: 3) {
+          +            ZStack {
+          +                Circle().fill(Color(red: 1, green: 0, blue: 0.2))
+          +                Circle().stroke(.white, lineWidth: 1.15).padding(5)
+          +                Image(systemName: "play.fill").font(.system(size: 9)).foregroundStyle(.white).offset(x: 0.7)
+          +            }
+          +            .frame(width: 26, height: 26)
+          +            Text(verbatim: "Music").font(.system(size: 22, weight: .bold)).fontWidth(.condensed)
+          +                .foregroundStyle(theme.text)
+          +            Spacer()
+          +            Button { app.open(.releaseRadar) } label: {
+          +                Image(systemName: "bell").font(.system(size: 21)).frame(width: 44, height: 44)
+          +            }.accessibilityLabel("Новые релизы")
+          +            Button { app.sheet = .settings } label: {
+          +                AccountPhoto(size: 25).frame(width: 34, height: 44)
+          +            }.accessibilityLabel("Settings")
+                   }
+          -        .lineLimit(1)
+          -        .minimumScaleFactor(0.7)
+          -        .accessibilityElement(children: .combine)
+          -        .accessibilityAddTraits(.isHeader)
+          +        .buttonStyle(.plain)
+          +        .foregroundStyle(theme.text)
+                   .padding(.horizontal, Metrics.pagePadding)
+          -        // Clear of the account button over it, which an iPad's rail holds instead
+          -        .padding(.trailing, TabBar.isRail(sizeClass) ? 0 : AccountButton.inlineEdge + 8)
+          -        // Grows down with larger text, not up under the clock
+          -        .frame(minHeight: Metrics.greetingHeight, alignment: .bottomLeading)
+          -    }
+          -
+          -    private static func greeting(hour: Int) -> LocalizedStringResource {
+          -        switch hour {
+          -        case 4..<12: "Good morning"
+          -        case 12..<18: "Good afternoon"
+          -        case 18..<23: "Good evening"
+          -        default: "Good night"
+          -        }
+          +        .frame(height: 56)
+               }
+           }
+          diff --git a/App/Sources/Pages/HomeChips.swift b/App/Sources/Pages/HomeChips.swift
+          index 9344bac..00cbedd 100644
+          --- a/App/Sources/Pages/HomeChips.swift
+          +++ b/App/Sources/Pages/HomeChips.swift
+          @@ -2,5 +2,4 @@ import SwiftUI
+           import YTMCore
+
+          -/// Home's mood chips after All, which swap the feed in place, none signed out or before Home first lists them
+           struct HomeChips: View {
+               @Environment(AppModel.self) private var app
+          @@ -9,14 +8,34 @@ struct HomeChips: View {
+                   let chips = app.homeChips
+                   if app.isSignedIn, app.showsHomeChips, !chips.isEmpty {
+          -            PillGroup(
+          -                titles: ["All"] + chips.map { "\($0.title)" },
+          -                selection: Binding {
+          -                    HomeChip.picked(app.homeMood, in: chips)
+          -                } set: {
+          -                    app.homeMood = HomeChip.mood(picking: $0, from: app.homeMood, in: chips)
+          +            MusicChips(titles: chips.map(\.title), picked: HomeChip.picked(app.homeMood, in: chips) - 1) { index in
+          +                app.homeMood = HomeChip.mood(picking: index + 1, from: app.homeMood, in: chips)
+          +            }
+          +            .padding(.top, 8).padding(.bottom, 26)
+          +        }
+          +    }
+          +}
+          +
+          +struct MusicChips: View {
+          +    let titles: [String]
+          +    let picked: Int
+          +    let choose: (Int) -> Void
+          +    @Environment(\.theme) private var theme
+          +
+          +    var body: some View {
+          +        ScrollView(.horizontal, showsIndicators: false) {
+          +            HStack(spacing: 8) {
+          +                ForEach(titles.indices, id: \.self) { i in
+          +                    let selected = picked == i
+          +                    Button { choose(i) } label: {
+          +                        Text(titles[i]).scaledFont(14, weight: .medium).lineLimit(1)
+          +                            .padding(.horizontal, 10).frame(height: 32)
+          +                            .foregroundStyle(selected ? theme.textInverse : theme.text)
+          +                            .background(selected ? theme.text : theme.ink.opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
+          +                    }
+          +                    .buttonStyle(.plain)
+          +                    .accessibilityAddTraits(selected ? .isSelected : [])
+                           }
+          -            )
+          +            }
+                       .padding(.horizontal, Metrics.pagePadding)
+          -            .padding(.vertical, 8)
+                   }
+               }
+          diff --git a/App/Sources/Pages/PageContent.swift b/App/Sources/Pages/PageContent.swift
+          index c525c14..f92a101 100644
+          --- a/App/Sources/Pages/PageContent.swift
+          +++ b/App/Sources/Pages/PageContent.swift
+          @@ -196,13 +196,25 @@ struct PageContent: View {
+               }
+
+          -    /// The page's header, else its top artist's, as a banner
+          -    private var shownHeader: PageHeader? {
+          -        page.header ?? topArtist.map {
+          -            let label = String(localized: "Artist")
+          -            // No count, the subtitle repeats the label
+          -            return PageHeader(label: label, title: $0.title, subtitle: $0.subtitle == label ? "" : $0.subtitle, thumbnail: $0.thumbnail, banner: true)
+          +    private var artistHits: [Track] {
+          +        guard let artist = topArtist, page.sections.count > 1, case .tracks(let songs) = page.sections[1] else { return [] }
+          +        return songs.tracks.filter { song in
+          +            song.artists.contains { $0.id == artist.id || $0.name.caseInsensitiveCompare(artist.title) == .orderedSame }
+                   }
+               }
+
+          +    private func musicSection(_ index: Int) -> YTMCore.Section {
+          +        let original = page.sections[index]
+          +        guard index == 1, topArtist != nil, case .tracks(var songs) = original else { return original }
+          +        let featured = Set(artistHits.prefix(3).map(\.id))
+          +        songs.tracks.removeAll { featured.contains($0.id) }
+          +        if songs.tracks.isEmpty { songs.title = "" }
+          +        return .tracks(songs)
+          +    }
+          +
+          +    /// The top artist has a compact result above the remaining songs.
+          +    private var shownHeader: PageHeader? {
+          +        topArtist == nil ? page.header : nil
+          +    }
+          +
+               private var headerIcon: Icon? {
+                   switch route {
+          @@ -275,5 +287,7 @@ struct PageContent: View {
+                               }
+                           }
+          -                if !isSplit, !searching, let header {
+          +                if let topArtist, !searching {
+          +                    ArtistSearchHit(card: topArtist, songs: artistHits)
+          +                } else if !isSplit, !searching, let header {
+                               headerView(header, source: source, bannerWidth: bannerWidth)
+                           }
+          @@ -289,5 +303,5 @@ struct PageContent: View {
+                           ForEach(shownRows, id: \.id) { shown in
+                               let index = shown.id.index
+          -                    SectionRows(section: page.sections[index], width: width, rows: shown.rows)
+          +                    SectionRows(section: musicSection(index), width: width, rows: shown.rows, onHome: route.isHome, results: route.isSearch && !route.isSearchKind)
+                                   // Its own songs are the first section's, any after are YouTube's suggestions
+                                   .environment(\.ownPlaylist, index == 0 ? ownPlaylist : nil)
+          @@ -344,5 +358,5 @@ struct PageContent: View {
+                       .padding(.bottom, Metrics.pageBottom)
+                       .background(alignment: .top) {
+          -                if !isSplit {
+          +                if !isSplit && !route.isSearch {
+                               tint(header, source: source).modifier(PastEdges())
+                           }
+          diff --git a/App/Sources/Pages/SectionHeader.swift b/App/Sources/Pages/SectionHeader.swift
+          index 06ea502..be81ced 100644
+          --- a/App/Sources/Pages/SectionHeader.swift
+          +++ b/App/Sources/Pages/SectionHeader.swift
+          @@ -18,4 +18,5 @@ struct SectionHeader: View {
+               /// The whole list of a preview cut short on the phone, its section still whole for sorting
+               var seeAll: Route?
+          +    var musicStyle = false
+
+               @Environment(AppModel.self) private var app
+          @@ -30,7 +31,7 @@ struct SectionHeader: View {
+                       // YouTube's English titles are keys, one with no entry shows as it is
+                       Text(String(localized: String.LocalizationValue(title)))
+          -                .scaledFont(24, weight: .heavy)
+          +                .scaledFont(musicStyle ? 20 : 24, weight: .bold)
+                           .foregroundStyle(theme.text)
+          -                .lineLimit(1)
+          +                .lineLimit(musicStyle ? 2 : 1)
+                           .frame(maxWidth: .infinity, alignment: .leading)
+                           .accessibilityAddTraits(.isHeader)
+          @@ -56,5 +57,15 @@ struct SectionHeader: View {
+                       }
+                       if let more = more ?? seeAll {
+          -                PillButton(title: "More", small: true) { app.open(more) }
+          +                if musicStyle {
+          +                    Button { app.open(more) } label: {
+          +                        Text("Смотреть все").scaledFont(12, weight: .medium)
+          +                            .foregroundStyle(theme.text).padding(.horizontal, 10).frame(height: 26)
+          +                            .overlay { Capsule().stroke(theme.ink.opacity(0.25), lineWidth: 0.7) }
+          +                    }
+          +                    .fixedSize()
+          +                    .buttonStyle(.plain)
+          +                } else {
+          +                    PillButton(title: "More", small: true) { app.open(more) }
+          +                }
+                       }
+                   }
+          diff --git a/App/Sources/Pages/SectionRows.swift b/App/Sources/Pages/SectionRows.swift
+          index cdbf375..47509e2 100644
+          --- a/App/Sources/Pages/SectionRows.swift
+          +++ b/App/Sources/Pages/SectionRows.swift
+          @@ -1,4 +1,5 @@
+           import SwiftUI
+           import YTMCore
+          +import YTMPlayback
+
+           /// The views are siblings in the page's lazy stack, so a long track list is built only as it scrolls in.
+          @@ -9,5 +10,13 @@ struct SectionRows: View {
+               /// The rows a search over the page leaves, by index, nil for all of them
+               var rows: [Int]?
+          +    var onHome = false
+          +    var results = false
+
+          +    private var speedDial: Bool {
+          +        if case .cards(let cards) = section { return cards.layout == .speedDial }
+          +        return false
+          +    }
+          +
+          +    @Environment(AppModel.self) private var app
+               @Environment(\.libraryLayout) private var libraryLayout
+               /// Set on the Library page alone, whose previews the layout may cut short
+          @@ -20,17 +29,28 @@ struct SectionRows: View {
+                   let section = shownSection
+                   let cut = libraryLayout?.preview(section, list: preview, width: width)
+          -        if !section.title.isEmpty {
+          +        if onHome, case .tracks(let songs) = section, !songs.title.isEmpty {
+          +            MusicShelfHeader(songs: songs, box: playBox)
+          +        } else if !section.title.isEmpty && !(onHome && speedDial) {
+                       // Podcasts always link on, as their page holds episodes too
+          -            SectionHeader(title: section.title, more: section.more, seeAll: cut != nil || preview == .podcasts ? preview?.route : nil)
+          +            SectionHeader(title: section.title, more: section.more, seeAll: cut != nil || preview == .podcasts ? preview?.route : nil, musicStyle: onHome || results)
+                   }
+                   switch section {
+                   case .tracks(let tracks):
+                       let _ = playBox.update(section: tracks, rest: rest)
+          -            if tracks.title.isEmpty {
+          +            if tracks.title.isEmpty && !onHome && !results {
+                           TrackColumns()
+                               .padding(.horizontal, Metrics.pagePadding)
+                       }
+                       // Kept whole with each row's own index, so a tap, drag or number still goes by the full list
+          -            if let rows {
+          +            if onHome, width > 0, rows == nil, !tracks.tracks.isEmpty {
+          +                MusicShelf(tracks: tracks, width: width, box: playBox)
+          +            } else if results, rows == nil, !tracks.numbered {
+          +                ForEach(tracks.tracks.indices, id: \.self) { index in
+          +                    MusicSongRow(track: tracks.tracks[index]) {
+          +                        playBox.play(at: index, in: app)
+          +                    }
+          +                    .padding(.horizontal, Metrics.pagePadding)
+          +                }
+          +            } else if let rows {
+                           ForEach(rows, id: \.self) { index in
+                               let track = tracks.tracks[index]
+          @@ -59,4 +79,8 @@ struct SectionRows: View {
+                   case .cards(let cards):
+                       switch cards.layout {
+          +            case .carousel where onHome && width > 0 && !cards.cards.isEmpty && cards.cards.allSatisfy({ $0.kind == .song && $0.track != nil }):
+          +                let songs = TrackSection(title: cards.title, tracks: cards.cards.compactMap(\.track), mode: .radio)
+          +                let _ = playBox.update(section: songs, rest: nil)
+          +                MusicShelf(tracks: songs, width: width, box: playBox)
+                       case .carousel:
+                           CarouselRow(cards: cards.cards)
+          @@ -153,2 +177,141 @@ extension EnvironmentValues {
+               @Entry var restOfList: PageModel.Remainder?
+           }
+          +
+          +/// One vertical stack per snap point. Row gestures never compete with the horizontal scroll.
+          +private struct MusicShelf: View {
+          +    let tracks: TrackSection
+          +    let width: CGFloat
+          +    let box: SectionPlayBox
+          +    @Environment(AppModel.self) private var app
+          +    @State private var page: Int? = 0
+          +
+          +    var body: some View {
+          +        let count = tracks.tracks.count
+          +        let columns = (count + 3) / 4
+          +        let gap: CGFloat = 12
+          +        let column = min(448, max(1, width - (columns > 1 ? gap : 0)))
+          +        ScrollView(.horizontal) {
+          +            LazyHStack(alignment: .top, spacing: gap) {
+          +                ForEach(0..<columns, id: \.self) { col in
+          +                    VStack(spacing: 0) {
+          +                        ForEach((4 * col)..<min(4 * col + 4, count), id: \.self) { i in
+          +                            MusicSongRow(track: tracks.tracks[i]) { box.play(at: i, in: app) }
+          +                        }
+          +                    }
+          +                    .frame(width: column, alignment: .leading)
+          +                    .id(col)
+          +                }
+          +            }
+          +            .scrollTargetLayout()
+          +        }
+          +        .frame(height: CGFloat(min(4, count)) * 72)
+          +        .contentMargins(.leading, Metrics.pagePadding, for: .scrollContent)
+          +        .contentMargins(.trailing, Metrics.pagePadding + width - column, for: .scrollContent)
+          +        .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
+          +        .scrollIndicators(.hidden)
+          +        .scrollPosition(id: $page, anchor: .leading)
+          +        .onChange(of: tracks.tracks.first?.id) { page = 0 }
+          +        .onChange(of: columns) { if (page ?? 0) >= columns { page = 0 } }
+          +    }
+          +}
+          +
+          +struct MusicSongRow: View {
+          +    let track: Track
+          +    var small = false
+          +    let play: () -> Void
+          +    @Environment(AppModel.self) private var app
+          +    @Environment(\.theme) private var theme
+          +
+          +    var body: some View {
+          +        let edge: CGFloat = small ? 48 : 56
+          +        HStack(spacing: 4) {
+          +            Button(action: play) {
+          +                HStack(spacing: 16) {
+          +                    ArtworkView(url: track.thumbnail, size: edge, radius: 4, pixelEdge: ImagePipeline.smallEdge)
+          +                        .overlay {
+          +                            if app.player.isCurrent(track.id) {
+          +                                RoundedRectangle(cornerRadius: 4).fill(.black.opacity(0.45))
+          +                                Image(systemName: "waveform").foregroundStyle(.white)
+          +                            }
+          +                        }
+          +                    VStack(alignment: .leading, spacing: 3) {
+          +                        Text(track.title).scaledFont(14, weight: .medium)
+          +                            .foregroundStyle(theme.text).lineLimit(1)
+          +                        HStack(spacing: 5) {
+          +                            if track.isExplicit {
+          +                                Image(systemName: "e.square.fill").font(.system(size: 13))
+          +                                    .accessibilityLabel("Explicit")
+          +                            }
+          +                            Text(track.artistNames).scaledFont(14).lineLimit(1)
+          +                        }
+          +                        .foregroundStyle(theme.textSecondary)
+          +                    }
+          +                    .frame(maxWidth: .infinity, alignment: .leading)
+          +                }
+          +                .contentShape(Rectangle())
+          +            }
+          +            .buttonStyle(RowPress())
+          +            .contextMenu { TrackMenu(track: track) }
+          +            Menu {
+          +                TrackMenu(track: track)
+          +            } label: {
+          +                Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
+          +                    .rotationEffect(.degrees(90)).foregroundStyle(theme.text)
+          +                    .frame(width: 44, height: 48).contentShape(Rectangle())
+          +            }
+          +            .accessibilityLabel("More options")
+          +        }
+          +        .frame(height: small ? 64 : 72)
+          +    }
+          +}
+          +
+          +private struct MusicShelfHeader: View {
+          +    let songs: TrackSection
+          +    let box: SectionPlayBox
+          +    @Environment(AppModel.self) private var app
+          +    @Environment(\.theme) private var theme
+          +    @State private var showAll = false
+          +
+          +    private var title: String {
+          +        switch songs.title {
+          +        case "Song mixes": "Миксы из треков"
+          +        case "Trending songs for you": "Трендовые треки для вас"
+          +        default: String(localized: String.LocalizationValue(songs.title))
+          +        }
+          +    }
+          +
+          +    var body: some View {
+          +        HStack(spacing: 12) {
+          +            Text(title).scaledFont(20, weight: .bold).foregroundStyle(theme.text)
+          +                .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+          +                .accessibilityAddTraits(.isHeader)
+          +            if songs.more != nil || songs.tracks.count > 4 {
+          +                Button {
+          +                    if let more = songs.more { app.open(more) } else { showAll = true }
+          +                } label: {
+          +                    Text("Смотреть все").scaledFont(12, weight: .medium)
+          +                        .foregroundStyle(theme.text).padding(.horizontal, 9).frame(height: 25)
+          +                        .overlay { Capsule().stroke(theme.ink.opacity(0.24), lineWidth: 0.7) }
+          +                }
+          +                .fixedSize().buttonStyle(.plain)
+          +            }
+          +        }
+          +        .padding(.horizontal, Metrics.pagePadding).padding(.top, 28).padding(.bottom, 8)
+          +        .sheet(isPresented: $showAll) {
+          +            NavigationStack {
+          +                ScrollView {
+          +                    LazyVStack(spacing: 0) {
+          +                        ForEach(songs.tracks.indices, id: \.self) { i in
+          +                            MusicSongRow(track: songs.tracks[i]) {
+          +                                showAll = false
+          +                                box.play(at: i, in: app)
+          +                            }
+          +                        }
+          +                    }.padding(.horizontal, Metrics.pagePadding)
+          +                }
+          +                .background(theme.panel).navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+          +                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showAll = false } } }
+          +            }
+          +        }
+          +    }
+          +}
+          diff --git a/App/Sources/Search/SearchScreen.swift b/App/Sources/Search/SearchScreen.swift
+          index 3c17290..cbc283c 100644
+          --- a/App/Sources/Search/SearchScreen.swift
+          +++ b/App/Sources/Search/SearchScreen.swift
+          @@ -10,11 +10,21 @@ struct SearchScreen: View {
+               private struct FilterSet {
+                   let kinds: [SearchKind]
+          -        let titles: [LocalizedStringResource]
+          +        let titles: [String]
+
+                   init(signedIn: Bool, hidesPodcasts: Bool) {
+          -            kinds = SearchKind.allCases.filter { kind in
+          +            let ordered: [SearchKind] = [.artists, .songs, .videos, .albums, .playlists, .podcasts, .episodes, .library, .uploads]
+          +            kinds = ordered.filter { kind in
+                           kind.scoped ? signedIn : !(hidesPodcasts && (kind == .podcasts || kind == .episodes))
+                       }
+          -            titles = ["All"] + kinds.map { "\($0.title)" }
+          +            titles = kinds.map { kind in
+          +                switch kind {
+          +                case .artists: "Исполнители"
+          +                case .songs: "Треки"
+          +                case .videos: "Видео"
+          +                case .albums: "Альбомы"
+          +                case .playlists: "Плейлисты"
+          +                default: kind.title
+          +                }
+          +            }
+                   }
+               }
+          @@ -33,4 +43,6 @@ struct SearchScreen: View {
+               @State private var typed = false
+               @State private var suggestions: [String] = []
+          +    @State private var answered: String?
+          +    @Environment(\.theme) private var theme
+               @State private var shown: String?
+               /// An index into `filters`, each new search starts on All with its top result
+          @@ -59,5 +71,11 @@ struct SearchScreen: View {
+                               choices: showsRecent ? recents : suggestions,
+                               recent: showsRecent,
+          -                    pick: search
+          +                    typedQuery: showsRecent ? "" : query,
+          +                    pick: search,
+          +                    fillQuery: { value in
+          +                        query = value
+          +                        typed = true
+          +                        focusRequests += 1
+          +                    }
+                           )
+                       }
+          @@ -65,24 +83,41 @@ struct SearchScreen: View {
+                   // Our own bar, as on iPhone the system's field takes a row of its own and focus doesn't reach a toolbar field
+                   // The filters share it, as a bar on the results would dim the top of the choices over them
+          -        .safeAreaBar(edge: .top) {
+          +        .safeAreaInset(edge: .top, spacing: 0) {
+                       VStack(spacing: 0) {
+          -                GlassEffectContainer(spacing: 12) {
+          -                    HStack(spacing: 12) {
+          -                        SearchField(query: $query, isSearching: $app.isSearching, focusRequests: focusRequests) { search(query) }
+          -                        // An iPad's rail has it
+          -                        if !TabBar.isRail(sizeClass) { AccountButton(inline: true) }
+          +                HStack(spacing: 8) {
+          +                    SearchField(query: $query, isSearching: $app.isSearching, focusRequests: focusRequests, back: {
+          +                        if app.isSearching, shown != nil {
+          +                            app.isSearching = false
+          +                        } else {
+          +                            app.isSearching = false
+          +                            query = ""
+          +                            shown = nil
+          +                            filter = 0
+          +                            app.tab = app.searchedFrom
+          +                        }
+          +                    }) { search(query) }
+          +                    Button {
+          +                        app.isSearching = false
+          +                        app.tab = .explore
+          +                    } label: {
+          +                        Image(systemName: "waveform").font(.system(size: 19, weight: .semibold))
+          +                            .foregroundStyle(theme.text).frame(width: 48, height: 48)
+          +                            .background(theme.isLight ? theme.elevated : Color(white: 0.13), in: Circle())
+                               }
+          +                    .buttonStyle(.plain)
+          +                    .accessibilityLabel("Обзор музыки")
+                           }
+          -                .padding(.bottom, 4)
+          +                .padding(.horizontal, Metrics.pagePadding).padding(.vertical, 5)
+                           if shown != nil, !app.isSearching {
+          -                    PillGroup(titles: filterSet.titles, selection: $filter)
+          -                        .padding(.vertical, 8)
+          +                    MusicChips(titles: filterSet.titles, picked: filter - 1) { index in
+          +                        filter = filter == index + 1 ? 0 : index + 1
+          +                    }.padding(.vertical, 8)
+                           }
+                       }
+          -            .padding(.horizontal, Metrics.pagePadding)
+          +            .background(theme.panel)
+                   }
+                   .onChange(of: app.isSearching) { _, active in
+                       // Each focus starts with the recent searches, even over the last query.
+          -            typed = false
+          +            typed = active && !query.isEmpty && query != shown
+                       guard !active else { return }
+                       if !suggestions.isEmpty { suggestions = [] }
+          @@ -90,6 +125,10 @@ struct SearchScreen: View {
+                       if let shown { query = shown }
+                   }
+          -        .onChange(of: query) {
+          -            if app.isSearching { typed = true }
+          +        .onChange(of: query.trimmingCharacters(in: .whitespaces)) {
+          +            if app.isSearching {
+          +                typed = true
+          +                suggestions = []
+          +                answered = nil
+          +            }
+                   }
+                   .onChange(of: app.hidesPodcasts) { filter = 0 }
+          @@ -101,5 +140,6 @@ struct SearchScreen: View {
+                       if asked.isEmpty { focusRequests += 1 } else { search(asked) }
+                   }
+          -        .task(id: suggestKey) { await suggest(suggestKey) }
+          +        .task(id: suggestKey) { [suggestKey] in await suggest(suggestKey, fallback: false) }
+          +        .task(id: suggestKey) { [suggestKey] in await suggest(suggestKey, fallback: true) }
+               }
+
+          @@ -121,17 +161,47 @@ struct SearchScreen: View {
+               }
+
+          -    private func suggest(_ query: String?) async {
+          -        guard let query else {
+          -            if !suggestions.isEmpty { suggestions = [] }
+          +    private func suggest(_ query: String?, fallback: Bool) async {
+          +        guard let query, !Task.isCancelled, suggestKey == query else {
+          +            if !Task.isCancelled && suggestKey == nil {
+          +                suggestions = []
+          +                answered = nil
+          +            }
+                       return
+                   }
+          -        do {
+          -            try await Task.sleep(for: Self.suggestDelay)
+          -        } catch {
+          +        let recent = app.history.searches.queries.filter {
+          +            $0.localizedCaseInsensitiveContains(query)
+          +        }
+          +        let limit = Self.suggestionLimit
+          +        func combine(_ first: [String], _ rest: [String]) -> [String] {
+          +            var seen: Set<String> = [query.lowercased()]
+          +            var output: [String] = []
+          +            for raw in first + rest {
+          +                let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+          +                guard !value.isEmpty, seen.insert(value.lowercased()).inserted else { continue }
+          +                output.append(value)
+          +                if output.count == limit { break }
+          +            }
+          +            return output
+          +        }
+          +        if fallback {
+          +            // A stalled hints endpoint should not block the normal track lookup.
+          +            do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+          +            guard !Task.isCancelled, suggestKey == query, answered != query else { return }
+          +            let tracks = await app.api.lilyTrackHints(query)
+          +            guard !Task.isCancelled, suggestKey == query, answered != query else { return }
+          +            suggestions = combine(tracks, recent)
+                       return
+                   }
+          -        let found = await app.api.suggestions(for: query)
+          -        guard !Task.isCancelled else { return }
+          -        suggestions = Array(found.prefix(Self.suggestionLimit))
+          +        answered = nil
+          +        suggestions = combine(recent, [])
+          +        do { try await Task.sleep(for: Self.suggestDelay) } catch { return }
+          +        guard !Task.isCancelled, suggestKey == query else { return }
+          +        let primary = await app.api.suggestions(for: query)
+          +        guard !Task.isCancelled, suggestKey == query else { return }
+          +        let hits = combine(primary, [])
+          +        if !hits.isEmpty {
+          +            answered = query
+          +            suggestions = combine(hits, recent)
+          +        }
+               }
+
+          @@ -174,4 +244,5 @@ private struct SearchField: View {
+               @Binding var isSearching: Bool
+               let focusRequests: Int
+          +    let back: () -> Void
+               let submit: () -> Void
+
+          @@ -180,8 +251,13 @@ private struct SearchField: View {
+
+               var body: some View {
+          -        HStack(spacing: 8) {
+          -            IconView(icon: .search, size: 17, colour: theme.textSecondary)
+          -            TextField("What do you want to play?", text: $query)
+          -                .scaledFont(17)
+          +        HStack(spacing: 0) {
+          +            Button(action: back) {
+          +                Image(systemName: "chevron.left").font(.system(size: 18, weight: .medium))
+          +                    .foregroundStyle(theme.text).frame(width: 46, height: 48)
+          +                    .contentShape(Rectangle())
+          +            }
+          +            .buttonStyle(.plain).accessibilityLabel("Назад")
+          +            TextField("Поиск музыки", text: $query)
+          +                .scaledFont(16, weight: .medium)
+                           .foregroundStyle(theme.text)
+                           .focused($focused)
+          @@ -190,19 +266,16 @@ private struct SearchField: View {
+                           .accessibilityAddTraits(.isSearchField)
+                           .accessibilityAction(.escape) { isSearching = false }
+          -            if isSearching {
+          -                // Clears the text first, as the system's field does, then ends the search.
+          -                IconButton(icon: .close, size: 44, iconSize: 15) {
+          -                    if query.isEmpty { isSearching = false } else { query = "" }
+          +            if isSearching && !query.isEmpty {
+          +                IconButton(icon: .close, size: 46, iconSize: 18) { query = ""; focused = true }
+          +                    .accessibilityLabel("Clear text")
+          +            } else {
+          +                IconButton(icon: .search, size: 46, iconSize: 20) {
+          +                    if query.isEmpty { focused = true } else { submit() }
+                           }
+          -                .accessibilityLabel(query.isEmpty ? "Cancel" : "Clear text")
+          +                .accessibilityLabel("Искать")
+                       }
+                   }
+          -        .padding(.leading, 14)
+          -        .padding(.trailing, isSearching ? 0 : 14)
+          -        .frame(maxWidth: .infinity, minHeight: 44)
+          -        // The whole capsule focuses the field, not only its line of text.
+          -        .contentShape(Capsule())
+          -        .onTapGesture { focused = true }
+          -        .glassEffect(.regular.interactive(), in: Capsule())
+          +        .frame(minHeight: 48)
+          +        .background(theme.isLight ? theme.elevated : Color(white: 0.13), in: Capsule())
+                   // Only focus starts a search: the keyboard going, as a scroll or a sheet sends it, leaves the search open.
+                   .onChange(of: focused) { if $1 { isSearching = true } }
+          @@ -215,5 +288,7 @@ private struct SearchChoices: View {
+               let choices: [String]
+               let recent: Bool
+          +    let typedQuery: String
+               let pick: (String) -> Void
+          +    let fillQuery: (String) -> Void
+
+               @Environment(AppModel.self) private var app
+          @@ -222,4 +297,11 @@ private struct SearchChoices: View {
+               var body: some View {
+                   List {
+          +            if !typedQuery.isEmpty && choices.isEmpty {
+          +                Button { pick(typedQuery) } label: {
+          +                    Label("Искать «\(typedQuery)»", systemImage: "magnifyingglass")
+          +                        .foregroundStyle(theme.text).lineLimit(1).frame(minHeight: 44)
+          +                }
+          +                .listRowBackground(theme.panel).listRowSeparator(.hidden)
+          +            }
+                       ForEach(choices, id: \.self) { choice in
+                           HStack(spacing: 14) {
+          @@ -236,4 +318,14 @@ private struct SearchChoices: View {
+                               }
+                               .buttonStyle(.plain)
+          +                    if !recent {
+          +                        Button { fillQuery(choice) } label: {
+          +                            Image(systemName: "arrow.up.left")
+          +                                .foregroundStyle(theme.textSecondary)
+          +                                .frame(width: 44, height: 44)
+          +                                .contentShape(Rectangle())
+          +                        }
+          +                        .buttonStyle(.plain)
+          +                        .accessibilityLabel("Дополнить запрос")
+          +                    }
+                               if recent {
+                                   IconButton(icon: .close, iconSize: 16) { remove(choice) }
+          diff --git a/App/Sources/Shell/TabBar.swift b/App/Sources/Shell/TabBar.swift
+          index 6e5a06b..09e7d03 100644
+          --- a/App/Sources/Shell/TabBar.swift
+          +++ b/App/Sources/Shell/TabBar.swift
+          @@ -2,7 +2,4 @@ import SwiftUI
+
+           extension AppTab {
+          -    /// The tabs in the bar's capsule, Search having a circle of its own
+          -    static let pages: [AppTab] = [.home, .explore, .library, .history]
+          -
+               var title: LocalizedStringResource {
+                   switch self {
+          @@ -26,36 +23,15 @@ extension AppTab {
+           }
+
+          -/// The app's own, as the system's minimises only on scrolling down, shrunk to the tab in view, or the one Search
+          -/// came from, and Search either side of the mini player while a page scrolls
+          +/// Fixed phone bar. Keep the regular-width iPad rail.
+           struct TabBar: View {
+          -    static let height: CGFloat = 56
+          -    static let compactSize: CGFloat = 48
+          -    static let margin: CGFloat = 20
+          -    static let spacing: CGFloat = 10
+          -    private static let pillInset: CGFloat = 4
+          +    static let height: CGFloat = 54
+               private static let railWidth: CGFloat = 88
+               private static let railItem: CGFloat = 60
+          -
+          -    private static func pillWidth(in barWidth: CGFloat) -> CGFloat {
+          -        max(compactSize, barWidth - height - spacing)
+          -    }
+          -
+          -    /// Measured from the leading edge shared with the mini player
+          -    static func firstTabCentre(in barWidth: CGFloat) -> CGFloat {
+          -        let itemWidth = (pillWidth(in: barWidth) - 2 * pillInset) / CGFloat(AppTab.pages.count)
+          -        return pillInset + itemWidth / 2
+          -    }
+          -
+          -    /// The tab in view, as each tab has its own bar
+               let tab: AppTab
+          -    /// Down an iPad's leading edge, under the thumb that holds it, and never shrunk
+               var rail = false
+
+               @Environment(AppModel.self) private var app
+               @Environment(\.theme) private var theme
+          -    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+          -    @Namespace private var glass
+          -    /// Concrete width for the floating bar so the tab pill interpolates cleanly instead of snapping to infinity
+          -    @State private var barWidth: CGFloat = 0
+          +    @State private var subscription = false
+
+               var body: some View {
+          @@ -83,71 +59,55 @@ struct TabBar: View {
+                       .ignoresSafeArea(.keyboard, edges: .bottom)
+                   } else if Self.shown(on: tab, in: app) {
+          -            let compact = app.navigation(for: tab).compact
+          -            let expandedWidth = barWidth > 0 ? Self.pillWidth(in: barWidth) : nil
+          -            let pillWidth = compact ? Self.compactSize : expandedWidth
+          -            let pillHeight = compact ? Self.compactSize : Self.height
+          -            let searchSize = compact ? Self.compactSize : Self.height
+          -            GlassEffectContainer(spacing: Self.spacing) {
+          -                HStack(spacing: Self.spacing) {
+          -                    tabPill(expandedWidth: expandedWidth, width: pillWidth, height: pillHeight, compact: compact)
+          -                        .frame(maxWidth: .infinity, alignment: .leading)
+          -                    iconButton(.search, size: searchSize) { select(.search) }
+          -                        .glassEffect(.regular.interactive(), in: Circle())
+          -                        .glassEffectID("search", in: glass)
+          +            HStack(spacing: 0) {
+          +                phone(.home, "Главная", tab == .home ? "house.fill" : "house")
+          +                phone(.search, "Искать", "magnifyingglass")
+          +                phone(.library, "Библиотека", tab == .library ? "bookmark.fill" : "bookmark")
+          +                Button { subscription = true } label: {
+          +                    phoneLabel("Подписка", "play.circle", false)
+                           }
+                       }
+                       .buttonStyle(.plain)
+                       .frame(height: Self.height)
+          -            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
+          -            .padding(.horizontal, Self.margin)
+          -            .dynamicTypeSize(...DynamicTypeSize.large)
+          +            .overlay(alignment: .top) { theme.ink.opacity(0.18).frame(height: 0.5) }
+          +            .background { (theme.isLight ? theme.elevated : Color(white: 0.13)).ignoresSafeArea(edges: .bottom) }
+          +            .sheet(isPresented: $subscription) {
+          +                VStack(spacing: 20) {
+          +                    Text("Подписка").font(.title2.bold())
+          +                    Text("Lily — независимый клиент. Управлять подпиской можно на сайте YouTube.")
+          +                        .multilineTextAlignment(.center).foregroundStyle(.secondary)
+          +                    if let url = URL(string: "https://www.youtube.com/paid_memberships") {
+          +                        Link("Открыть YouTube", destination: url).buttonStyle(.borderedProminent)
+          +                    }
+          +                }
+          +                .padding(24).presentationDetents([.medium]).presentationDragIndicator(.visible)
+          +            }
+                   }
+               }
+
+          -    /// One persistent capsule that morphs smoothly between the compact circle and the full 4-tab bar
+          -    private func tabPill(expandedWidth: CGFloat?, width: CGFloat?, height: CGFloat, compact: Bool) -> some View {
+          -        let page = tab == .search ? app.searchedFrom : tab
+          -        return ZStack(alignment: .leading) {
+          -            // Kept at its full expanded width inside the clip mask so labels never squish or truncate mid-morph
+          -            HStack(spacing: 0) {
+          -                ForEach(AppTab.pages, id: \.self) { item($0) }
+          -            }
+          -            .padding(Self.pillInset)
+          -            .frame(width: expandedWidth, height: Self.height)
+          -            .frame(maxWidth: expandedWidth == nil ? .infinity : nil)
+          -            .opacity(compact ? 0 : 1)
+          -            .scaleEffect(compact ? 0.92 : 1, anchor: .leading)
+          -            .allowsHitTesting(!compact)
+          -            .accessibilityHidden(compact)
+          -
+          -            // A tap mid-scroll stops it, so this opens the bar a moment sooner, on Search it goes back
+          -            iconButton(page, size: Self.compactSize) {
+          -                if page == tab {
+          -                    app.navigation(for: tab).setCompact(false, reduceMotion: reduceMotion)
+          -                } else {
+          -                    select(page)
+          -                }
+          +    private func phone(_ page: AppTab, _ title: String, _ symbol: String) -> some View {
+          +        let active = tab == page || (page == .search && tab == .explore) || (page == .library && tab == .history)
+          +        return Button {
+          +            if page == .search {
+          +                app.navigation(for: .search).routes.removeAll()
+          +                app.requestedSearch = ""
+          +                app.tab = .search
+          +            } else {
+          +                select(page)
+                       }
+          -            .opacity(compact ? 1 : 0)
+          -            .scaleEffect(compact ? 1 : 0.72)
+          -            .allowsHitTesting(compact)
+          -            .accessibilityHidden(!compact)
+          +        } label: {
+          +            phoneLabel(title, symbol, active)
+                   }
+          -        .frame(width: width, height: height, alignment: .leading)
+          -        .clipShape(Capsule())
+          -        .contentShape(Capsule())
+          -        .glassEffect(.regular.interactive(), in: Capsule())
+          -        .glassEffectID("tabs", in: glass)
+          +        .accessibilityAddTraits(active ? .isSelected : [])
+               }
+
+          -    private func iconButton(_ page: AppTab, size: CGFloat, action: @escaping () -> Void) -> some View {
+          -        let selected = page == tab
+          -        return Button(action: action) {
+          -            IconView(icon: page.icon(selected: selected), colour: selected ? theme.accent : theme.text)
+          -                .frame(width: size, height: size)
+          -                .contentShape(Circle())
+          +    private func phoneLabel(_ title: String, _ symbol: String, _ active: Bool) -> some View {
+          +        VStack(spacing: 3) {
+          +            Image(systemName: symbol).font(.system(size: 21, weight: active ? .bold : .regular))
+          +                .frame(height: 24)
+          +            Text(title).font(.system(size: 10, weight: active ? .medium : .regular))
+          +                .lineLimit(1).minimumScaleFactor(0.8)
+                   }
+          -        .accessibilityLabel(Text(plain: page.title))
+          -        .accessibilityAddTraits(selected ? .isSelected : [])
+          +        .foregroundStyle(theme.text)
+          +        .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+               }
+
+          diff --git a/App/Sources/Shell/TabRoot.swift b/App/Sources/Shell/TabRoot.swift
+          index 16b7c9a..e68b887 100644
+          --- a/App/Sources/Shell/TabRoot.swift
+          +++ b/App/Sources/Shell/TabRoot.swift
+          @@ -44,17 +44,14 @@ struct TabRoot<Content: View>: View {
+                               // Search's sits beside its field, Home's beside its greeting, an iPad's in its rail
+                               if !ownBar, !rail {
+          -                        ToolbarItem(placement: .topBarTrailing) { AccountButton() }
+          +                        ToolbarItemGroup(placement: .topBarTrailing) {
+          +                            if tab == .library {
+          +                                Button { app.tab = .history } label: { Image(systemName: "clock") }
+          +                                    .accessibilityLabel("History")
+          +                            }
+          +                            AccountButton()
+          +                        }
+                               }
+                           }
+                           .toolbarVisibility(ownBar ? .hidden : .automatic, for: .navigationBar)
+          -                .overlay(alignment: .topTrailing) {
+          -                    if home, !rail {
+          -                        AccountButton(inline: true)
+          -                            .padding(.trailing, Metrics.pagePadding)
+          -                            // Read first, as the toolbar's was
+          -                            .accessibilitySortPriority(1)
+          -                    }
+          -                }
+          -                // Outside the overlay, so the button moves down too
+                           .safeAreaPadding(.top, topRoom)
+                           .navigationDestination(for: Route.self) { route in
+          diff --git a/App/Sources/Theme/Theme.swift b/App/Sources/Theme/Theme.swift
+          index e772af7..e8f210f 100644
+          --- a/App/Sources/Theme/Theme.swift
+          +++ b/App/Sources/Theme/Theme.swift
+          @@ -187,5 +187,6 @@ nonisolated struct Theme: Equatable, Sendable {
+               static func routeTint(_ route: Route) -> RGB? {
+                   switch route {
+          -        case .home, .homeMood, .explore, .history, .downloads, .replay: nil
+          +        case .home, .homeMood: RGB(hex: 0x413820)
+          +        case .explore, .history, .downloads, .replay: nil
+                   case .library, .folder, .localPlaylist: RGB(hex: 0x3d1f5c)
+                   case .search: RGB(hex: 0x2a2a2a)
+          diff --git a/Packages/YTMKit/Sources/YTMCore/API/YTMusic+Tracks.swift b/Packages/YTMKit/Sources/YTMCore/API/YTMusic+Tracks.swift
+          index 72eedfb..c03759b 100644
+          --- a/Packages/YTMKit/Sources/YTMCore/API/YTMusic+Tracks.swift
+          +++ b/Packages/YTMKit/Sources/YTMCore/API/YTMusic+Tracks.swift
+          @@ -2,4 +2,31 @@ import Foundation
+
+           extension YTMusic {
+          +    @concurrent
+          +    public func lilyTrackHints(_ prefix: String) async -> [String] {
+          +        let prefix = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+          +        guard prefix.count >= 2, !Task.isCancelled else { return [] }
+          +        do {
+          +            guard case .tracks(let result)? = try await search(prefix, .songs, retries: 0, bulk: false),
+          +                  !Task.isCancelled else { return [] }
+          +            var titles: [String] = []
+          +            for track in result.tracks.prefix(12) {
+          +                let name = track.artistNames
+          +                if !name.isEmpty, name.localizedCaseInsensitiveContains(prefix) {
+          +                    titles.append(name)
+          +                }
+          +                if !track.title.isEmpty {
+          +                    if name.isEmpty {
+          +                        titles.append(track.title)
+          +                    } else if name.localizedCaseInsensitiveContains(prefix) {
+          +                        titles.append("\(name) \(track.title)")
+          +                    } else {
+          +                        titles.append("\(track.title) \(name)")
+          +                    }
+          +                }
+          +            }
+          +            return titles
+          +        } catch { return [] }
+          +    }
+          +
+               /// What playing a card queues; for an artist, its top songs without the discography the page fetches.
+               @concurrent
+          diff --git a/Packages/YTMKit/Tests/YTMCoreTests/API/NetworkSearchTests.swift b/Packages/YTMKit/Tests/YTMCoreTests/API/NetworkSearchTests.swift
+          index ccea787..7423cf6 100644
+          --- a/Packages/YTMKit/Tests/YTMCoreTests/API/NetworkSearchTests.swift
+          +++ b/Packages/YTMKit/Tests/YTMCoreTests/API/NetworkSearchTests.swift
+          @@ -14,4 +14,17 @@ extension NetworkReadTests {
+               }
+
+          +    @Test func lilyTrackHintsUseSongsWhenHintsAreMissing() async throws {
+          +        let empty = reply(#"{"contents":[]}"#)
+          +        let song = searchResult(row(1))
+          +        try await withAPI([empty, song]) { api in
+          +            #expect(await api.lilyTrackHints("  a ").isEmpty)
+          +            #expect(requests.isEmpty)
+          +            #expect(await api.suggestions(for: "So").isEmpty)
+          +            let titles = await api.lilyTrackHints("So")
+          +            #expect(titles.contains { $0.hasPrefix("Song 1") })
+          +            #expect(requests.compactMap { $0.url?.lastPathComponent } == ["get_search_suggestions", "search"])
+          +        }
+          +    }
+          +
+               @Test func suggestionsCollectAVisitorAndKeepOnlyUsableMatches() async throws {
+                   let empty = reply(#"{"responseContext":{"visitorData":"from_suggestions"}}"#)
+          diff --git a/Packages/YTMKit/Sources/YTMPlayback/Player/PlayerController+Actions.swift b/Packages/YTMKit/Sources/YTMPlayback/Player/PlayerController+Actions.swift
+          --- a/Packages/YTMKit/Sources/YTMPlayback/Player/PlayerController+Actions.swift
+          +++ b/Packages/YTMKit/Sources/YTMPlayback/Player/PlayerController+Actions.swift
+          @@ -167,6 +167,7 @@
+                               return player.say(String(localized: "YouTube couldn't find that song."))
+                           }
+          -                player.play([tracks[start]] + player.radioPicks(Array(tracks[(start + 1)...])), startAt: 0)
+          +                let picks = player.freshRadioPicks(Array(tracks[(start + 1)...]), after: tracks[start])
+          +                player.play([tracks[start]] + picks, startAt: 0)
+                           skipIn(player)
+                       }
+                   }
+          @@ -312,4 +313,5 @@
+                   known.reserveCapacity(queue.count + tracks.count)
+                   for entry in queue.entries { known.insert(entry.item.id) }
+          -        appendShuffledIn(radioPicks(tracks.filter { known.insert($0.id).inserted }))
+          +        let unseen = tracks.filter { known.insert($0.id).inserted }
+          +        appendShuffledIn(freshRadioPicks(unseen, after: queue.current))
+               }
+          diff --git a/Packages/YTMKit/Sources/YTMPlayback/Player/FreshRadio.swift b/Packages/YTMKit/Sources/YTMPlayback/Player/FreshRadio.swift
+          new file mode 100644
+          --- /dev/null
+          +++ b/Packages/YTMKit/Sources/YTMPlayback/Player/FreshRadio.swift
+          @@ -0,0 +1,83 @@
+          +import Foundation
+          +import YTMCore
+          +
+          +/// Only used for a song's radio. Keep ordinary album, playlist and offline queues intact.
+          +enum FreshRadio {
+          +    struct Song: Hashable {
+          +        let artist: String
+          +        let title: String
+          +
+          +        init(_ track: Track) {
+          +            artist = track.artistNames.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+          +            let text = track.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+          +            title = artist.isEmpty || text.isEmpty ? track.id : text
+          +        }
+          +    }
+          +
+          +    /// Keep the service's relevance order as a moving window, varying the next pick
+          +    /// inside it. Choice is injectable so tests never depend on luck.
+          +    static func select(
+          +        _ candidates: [Track], after seed: Track?, recent: [Track], autoplay: Bool,
+          +        choose: (Int) -> Int = { Int.random(in: 0..<$0) }
+          +    ) -> [Track] {
+          +        var ids = Set<String>()
+          +        var songs = Set<Song>()
+          +        if let seed {
+          +            ids.insert(seed.id)
+          +            songs.insert(Song(seed))
+          +        }
+          +        var unique: [(track: Track, song: Song)] = []
+          +        for track in candidates {
+          +            let key = Song(track)
+          +            if ids.insert(track.id).inserted, songs.insert(key).inserted {
+          +                unique.append((track, key))
+          +            }
+          +        }
+          +        guard !unique.isEmpty else { return [] }
+          +
+          +        // LocalHistory is newest first. Respect cleared or disabled history.
+          +        let recentIDs = Set(recent.map(\.id))
+          +        let recentSongs = Set(recent.map { Song($0) })
+          +        var pool = unique.filter { !recentIDs.contains($0.track.id) && !recentSongs.contains($0.song) }
+          +        if !pool.isEmpty, pool.count <= 2 { return pool.map { $0.track } }
+          +        if pool.isEmpty {
+          +            // A small station may have no discoveries. Prefer its oldest plays.
+          +            let byID = Dictionary(recent.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: min)
+          +            let bySong = Dictionary(recent.enumerated().map { (Song($0.element), $0.offset) }, uniquingKeysWith: min)
+          +            func age(_ track: Track, _ song: Song) -> Int {
+          +                min(byID[track.id] ?? Int.max, bySong[song] ?? Int.max)
+          +            }
+          +            pool = unique.sorted { age($0.track, $0.song) > age($1.track, $1.song) }
+          +            if autoplay { pool = Array(pool.prefix(4)) }
+          +        }
+          +
+          +        // With autoplay off there may be no refill. Do not truncate a requested radio.
+          +        let limit = autoplay ? min(6, pool.count) : pool.count
+          +        var artists = seed.map { [Song($0).artist] } ?? []
+          +        var result: [Track] = []
+          +        while result.count < limit {
+          +            let window = 0..<min(12, pool.count)
+          +            let spaced = window.filter { i in
+          +                let artist = pool[i].song.artist
+          +                return artist.isEmpty || !artists.suffix(2).contains(artist)
+          +            }
+          +            let options = spaced.isEmpty ? window.filter { pool[$0].song.artist != (artists.last ?? "") } : spaced
+          +            let shortlist = options.isEmpty ? Array(window) : options
+          +            // Two draws favour the top of the original ranking without locking it in.
+          +            let index = shortlist[min(choose(shortlist.count), choose(shortlist.count))]
+          +            let item = pool.remove(at: index)
+          +            result.append(item.track)
+          +            artists.append(item.song.artist)
+          +        }
+          +        return result
+          +    }
+          +}
+          +
+          +extension PlayerController {
+          +    func freshRadioPicks(_ candidates: [Track], after seed: Track?) -> [Track] {
+          +        FreshRadio.select(
+          +            radioPicks(candidates), after: seed, recent: settings.value.historyPaused ? [] : Array(history.history.tracks.prefix(100)),
+          +            autoplay: settings.value.autoplay
+          +        )
+          +    }
+          +}
+          diff --git a/Packages/YTMKit/Tests/YTMPlaybackTests/Player/FreshRadioTests.swift b/Packages/YTMKit/Tests/YTMPlaybackTests/Player/FreshRadioTests.swift
+          new file mode 100644
+          --- /dev/null
+          +++ b/Packages/YTMKit/Tests/YTMPlaybackTests/Player/FreshRadioTests.swift
+          @@ -0,0 +1,63 @@
+          +import Testing
+          +@testable import YTMCore
+          +@testable import YTMPlayback
+          +
+          +@MainActor
+          +struct FreshRadioTests {
+          +    @Test func aNewSessionUsesHistoryAndKeepsTheSeedOut() {
+          +        let picks = FreshRadio.select(
+          +            songs("seed", "old", "new", "new"), after: song("seed"),
+          +            recent: songs("old"), autoplay: true
+          +        )
+          +        #expect(picks.map(\.id) == ["new"])
+          +    }
+          +
+          +    @Test func anEmptyStationDoesNotLoopTheSeed() {
+          +        #expect(FreshRadio.select([], after: nil, recent: [], autoplay: true).isEmpty)
+          +        #expect(FreshRadio.select(songs("a"), after: song("a"), recent: [], autoplay: true).isEmpty)
+          +    }
+          +
+          +    @Test func stationRefillsInSmallBatchesAndCanChangeTheSelection() {
+          +        let list = songs("a", "b", "c", "d", "e", "f", "g", "h")
+          +        let front = FreshRadio.select(list, after: nil, recent: [], autoplay: true, choose: { _ in 0 })
+          +        let back = FreshRadio.select(list, after: nil, recent: [], autoplay: true, choose: { $0 - 1 })
+          +        #expect(front.count == 6 && back.count == 6)
+          +        #expect(Set(front.map(\.id)) != Set(back.map(\.id)))
+          +        let next = FreshRadio.select(list, after: nil, recent: front, autoplay: true)
+          +        #expect(Set(next.map(\.id)) == Set(["g", "h"]))
+          +        #expect(FreshRadio.select(list, after: nil, recent: [], autoplay: false).count == 8)
+          +    }
+          +
+          +    @Test func anExhaustedStationPrefersOlderPlays() {
+          +        let list = songs("a", "b", "c", "d", "e", "f")
+          +        let picks = FreshRadio.select(list, after: nil, recent: list, autoplay: true, choose: { _ in 0 })
+          +        #expect(picks.first?.id == "f")
+          +        #expect(Set(picks.map(\.id)) == Set(["c", "d", "e", "f"]))
+          +    }
+          +
+          +    @Test func aTinyFreshPoolStaysInServiceOrder() {
+          +        let picks = FreshRadio.select(songs("b", "c"), after: song("a"), recent: [], autoplay: true, choose: { $0 - 1 })
+          +        #expect(picks.map(\.id) == ["b", "c"])
+          +    }
+          +
+          +    @Test func versionsAndArtistSpacing() {
+          +        func cut(_ id: String, _ title: String, _ artist: String) -> Track {
+          +            Track(id: id, title: title, artists: [ArtistRef(id: "UC" + artist, name: artist)])
+          +        }
+          +        let seed = cut("s", "Start", "One")
+          +        let list = [
+          +            cut("copy", "START", "One"), cut("a", "Alpha", "One"), cut("b", "Beta", "Two"),
+          +            cut("copy2", "beta", "Two"), cut("c", "Gamma", "Three")
+          +        ]
+          +        let picks = FreshRadio.select(list, after: seed, recent: [], autoplay: true, choose: { _ in 0 })
+          +        #expect(picks.map(\.id) == ["b", "c", "a"])
+          +    }
+          +
+          +    @Test func aQueuedSongAndBlockedArtistNeverReturn() async {
+          +        let rig = await started().play(songs("seed"))
+          +        rig.settings.value.blockedArtists = [ArtistRef(id: "UCa", name: "Artist a")]
+          +        rig.player.apply(rig.settings.value)
+          +        rig.player.appendUnique(songs("seed", "a", "b", "b"))
+          +        #expect(rig.player.queue.items.map(\.id) == ["seed", "b"])
+          +    }
+          +}
+          LILY_END
+          git add -N Packages/YTMKit/Sources/YTMPlayback/Player/FreshRadio.swift Packages/YTMKit/Tests/YTMPlaybackTests/Player/FreshRadioTests.swift
+          git diff --check
+          git diff --stat
+      - name: Verify Swift syntax and test search and radio
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          git diff --name-only -z | xargs -0 xcrun swiftc -frontend -parse
+          cd Packages/YTMKit
+          swift test --disable-index-store -debug-info-format none --disable-xctest --filter 'lilyTrackHintsUseSongsWhenHintsAreMissing|suggestionsCollectAVisitorAndKeepOnlyUsableMatches|FreshRadioTests|OfflineAutoplayTests|RadioPicksTests|autoplayCarriesOnWithARadioOfTheLastSong|startsARadioFromASong|nextTapDoesNotRefetchRadioWhenAutoplayReturnedNothingNew'
+      - name: Build IPA for AltStore without optional Last.fm credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          touch Config/Secrets.xcconfig
+          env -u CI /bin/zsh scripts/build-ipa.sh
+          test -s build/Lily.ipa
+          unzip -tq build/Lily.ipa
+          shasum -a 256 build/Lily.ipa
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Lily-Autoplay-IPA
+          path: build/Lily.ipa
+          retention-days: 7
+          if-no-files-found: error
